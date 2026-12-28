@@ -19,4 +19,4 @@ Allow: /
 User-agent: ClaudeBot
 Allow: /
 
-Sitemap: https://example.github.io/gungri-note-pages/sitemap.xml
+Sitemap: https://xpiona.github.io/gungri-note-pages/sitemap.xml
