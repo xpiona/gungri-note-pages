@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>궁리노트 아카이브</title>
+    <link>https://example.github.io/gungri-note-pages/</link>
+    <description>네이버 블로그 궁리노트의 새로운 글을 구글 검색에 최적화된 형태로 정리하고 원문과 함께 제공합니다.</description>
+    <language>ko</language>
+
+  </channel>
+</rss>

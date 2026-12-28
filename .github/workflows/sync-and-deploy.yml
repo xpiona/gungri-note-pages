@@ -1,0 +1,73 @@
+name: Sync Naver Blog & Deploy GitHub Pages
+
+on:
+  schedule:
+    # 매주 월요일·목요일 오전 9시 (KST) = UTC 00:00
+    - cron: "0 0 * * 1,4"
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages-sync"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Sync new Naver Blog posts
+        env:
+          NAVER_BLOG_ID: gungri_note
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-2.5-flash
+          MAX_NEW_POSTS: "5"
+        run: python scripts/sync_naver.py
+
+      - name: Build static site
+        env:
+          SITE_URL: ${{ vars.SITE_URL || format('https://{0}.github.io/{1}', github.repository_owner, github.event.repository.name) }}
+          GOOGLE_SITE_VERIFICATION: ${{ secrets.GOOGLE_SITE_VERIFICATION }}
+        run: python scripts/build_site.py
+
+      - name: Commit newly synced posts
+        run: |
+          if [ -n "$(git status --porcelain data/ docs/)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add data/ docs/
+            git commit -m "chore: sync Naver Blog posts and rebuild site"
+            git push
+          else
+            echo "No new changes to commit."
+          fi
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

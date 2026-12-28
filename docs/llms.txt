@@ -1,0 +1,10 @@
+# 궁리노트 아카이브
+
+> 네이버 블로그 궁리노트의 새로운 글을 구글 검색에 최적화된 형태로 정리하고 원문과 함께 제공합니다.
+
+- 원본 네이버 블로그: https://blog.naver.com/gungri_note
+- RSS 피드: https://example.github.io/gungri-note-pages/rss.xml
+- 사이트맵: https://example.github.io/gungri-note-pages/sitemap.xml
+
+## 게시물 목록
+- (아직 동기화된 게시물이 없습니다.)
