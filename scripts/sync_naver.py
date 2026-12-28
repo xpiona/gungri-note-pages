@@ -153,6 +153,34 @@ def fetch_rss_items(blog_id: str) -> list[dict]:
     return items
 
 
+def _strip_naver_chrome(text: str) -> str:
+    """Remove common Naver Blog mobile/PC navigation boilerplate from extracted text."""
+    # Drop everything before the main post metadata marker if header nav leaked in.
+    for marker in ("본문 기타 기능", "이웃추가", "MY메뉴 열기"):
+        idx = text.find(marker)
+        if 0 <= idx < 600:
+            text = text[idx + len(marker) :].strip()
+
+    noise_phrases = (
+        "본문 바로가기",
+        "블로그 카테고리 이동",
+        "MY메뉴 열기",
+        "이웃추가",
+        "본문 기타 기능",
+        "URL 복사",
+        "통계",
+        "공유하기",
+        "신고하기",
+    )
+    cleaned_lines: list[str] = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s in noise_phrases:
+            continue
+        cleaned_lines.append(s)
+    return "\n".join(cleaned_lines).strip()
+
+
 def fetch_mobile_post_text(blog_id: str, log_no: str) -> str:
     """Fetch full post text from Naver mobile blog page if accessible."""
     mobile_url = f"https://m.blog.naver.com/{blog_id}/{log_no}"
@@ -164,12 +192,18 @@ def fetch_mobile_post_text(blog_id: str, log_no: str) -> str:
 
     # Narrow down to SmartEditor main container when available.
     match = re.search(
-        r'<div[^>]+class="[^"]*se-main-container[^"]*"[^>]*>(.*?)</div>\s*(?:<div[^>]+class="[^"]*(?:post_footer|section_t1|btn_like))',
+        r'<div[^>]+class="[^"]*se-main-container[^"]*"[^>]*>(.*?)</div>\s*(?:<div[^>]+class="[^"]*(?:post_footer|section_t1|btn_like|post_btn_area))',
         page_html,
         flags=re.S | re.I,
     )
+    if not match:
+        match = re.search(
+            r'<div[^>]+id="postViewArea"[^>]*>(.*?)</div>\s*(?:<div[^>]+class="[^"]*post_footer)',
+            page_html,
+            flags=re.S | re.I,
+        )
     chunk = match.group(1) if match else page_html
-    text = html_to_text(chunk)
+    text = _strip_naver_chrome(html_to_text(chunk))
     return text[:6000]
 
 
@@ -309,7 +343,19 @@ def main() -> int:
         return 1
 
     print(f"Found {len(items)} items in RSS feed.")
-    new_items = [item for item in items if item["id"] not in synced_ids]
+    new_items = []
+    for item in items:
+        post_id = item["id"]
+        if post_id not in synced_ids:
+            new_items.append(item)
+            continue
+        # If GEMINI_API_KEY is now configured, automatically upgrade previous fallback posts.
+        if api_key:
+            post_file = POSTS_DIR / f"{post_id}.json"
+            if post_file.exists():
+                existing = load_json(post_file, {})
+                if existing.get("rewritten_by") == "fallback":
+                    new_items.append(item)
     if not new_items:
         print("No new posts to sync.")
         return 0
