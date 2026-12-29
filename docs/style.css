@@ -55,6 +55,46 @@ header.site-header {
   padding: 5px 12px;
   border-radius: 999px;
 }
+.header-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.nav-link {
+  display: inline-block;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #334155;
+  background: #f1f5f9;
+  border: 1px solid var(--border);
+  padding: 5px 12px;
+  border-radius: 999px;
+}
+.nav-link:hover { text-decoration: none; background: #e2e8f0; }
+.dir-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+.dir-item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.dir-item:last-child { border-bottom: none; }
+.dir-title { font-weight: 700; color: var(--text); }
+.dir-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
 .card {
   background: var(--surface);
   border: 1px solid var(--border);

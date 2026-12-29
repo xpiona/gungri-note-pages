@@ -107,8 +107,9 @@ def extract_log_no(link: str) -> str | None:
 
 
 def canonical_naver_url(blog_id: str, link: str, log_no: str | None) -> str:
+    # Mobile URL has clean HTML without PC iframes and matches the URL format Google indexes.
     if log_no:
-        return f"https://blog.naver.com/{blog_id}/{log_no}"
+        return f"https://m.blog.naver.com/{blog_id}/{log_no}"
     return link.split("?")[0]
 
 

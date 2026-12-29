@@ -87,6 +87,46 @@ header.site-header {
   padding: 5px 12px;
   border-radius: 999px;
 }
+.header-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.nav-link {
+  display: inline-block;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #334155;
+  background: #f1f5f9;
+  border: 1px solid var(--border);
+  padding: 5px 12px;
+  border-radius: 999px;
+}
+.nav-link:hover { text-decoration: none; background: #e2e8f0; }
+.dir-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+.dir-item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.dir-item:last-child { border-bottom: none; }
+.dir-title { font-weight: 700; color: var(--text); }
+.dir-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -239,6 +279,11 @@ def normalize_site_url(raw: str) -> str:
     return url
 
 
+def to_mobile_naver_url(url: str) -> str:
+    """Normalize Naver Blog PC URLs to clean iframe-free m.blog.naver.com URLs."""
+    return url.replace("https://blog.naver.com/", "https://m.blog.naver.com/", 1)
+
+
 def load_posts() -> list[dict]:
     if not POSTS_DIR.exists():
         return []
@@ -247,6 +292,7 @@ def load_posts() -> list[dict]:
         post = json.loads(path.read_text(encoding="utf-8"))
         if not post.get("source_url"):
             raise ValueError(f"Post {path.name} is missing mandatory source_url.")
+        post["source_url"] = to_mobile_naver_url(post["source_url"])
         posts.append(post)
     posts.sort(key=lambda p: (p.get("published_at", ""), p.get("id", "")), reverse=True)
     return posts
@@ -265,6 +311,7 @@ def render_page(
     canonical_url: str,
     css_href: str,
     home_href: str,
+    directory_href: str,
     config: dict,
     body_html: str,
     og_type: str = "website",
@@ -272,7 +319,7 @@ def render_page(
     google_verification: str = "",
 ) -> str:
     site_title = html.escape(config["site_title"])
-    naver_url = html.escape(config["naver_blog_url"])
+    naver_url = html.escape(to_mobile_naver_url(config["naver_blog_url"]))
     return f"""<!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -295,14 +342,17 @@ def render_page(
         <a class="site-brand" href="{html.escape(home_href)}">{site_title}</a>
         <p class="site-desc">{html.escape(config["site_description"])}</p>
       </div>
-      <a class="naver-pill" href="{naver_url}" target="_blank" rel="noopener">네이버 블로그 바로가기</a>
+      <nav class="header-nav" aria-label="주요 메뉴">
+        <a class="nav-link" href="{html.escape(directory_href)}">전체 원문 목차</a>
+        <a class="naver-pill" href="{naver_url}" target="_blank" rel="noopener">네이버 블로그</a>
+      </nav>
     </header>
     <main>
 {body_html}
     </main>
     <footer class="site-footer">
       <span>&copy; {dt.datetime.now().year} {site_title}</span>
-      <span><a href="{naver_url}" target="_blank" rel="noopener">원본: blog.naver.com/gungri_note</a></span>
+      <span><a href="{html.escape(directory_href)}">전체 원문 목차</a> · <a href="{naver_url}" target="_blank" rel="noopener">m.blog.naver.com/gungri_note</a></span>
     </footer>
   </div>
 </body>
@@ -460,6 +510,7 @@ def render_post_page(post: dict, site_url: str, config: dict, google_verificatio
         canonical_url=canonical,
         css_href="../style.css",
         home_href="../index.html",
+        directory_href="../directory.html",
         config=config,
         body_html=body_html,
         og_type="article",
@@ -502,9 +553,86 @@ def render_index_page(posts: list[dict], site_url: str, config: dict, google_ver
         canonical_url=canonical,
         css_href="style.css",
         home_href="index.html",
+        directory_href="directory.html",
         config=config,
         body_html=body_html,
         og_type="website",
+        google_verification=google_verification,
+    )
+
+
+def render_directory_page(
+    posts: list[dict], site_url: str, config: dict, google_verification: str
+) -> str:
+    """Render a clean crawlable directory linking every post directly to m.blog.naver.com."""
+    canonical = f"{site_url}/directory.html" if site_url else "directory.html"
+    title = f"전체 원문 목차 ({len(posts)}개) | {config['site_title']}"
+    description = (
+        f"네이버 블로그 궁리노트(m.blog.naver.com/gungri_note)에 작성된 "
+        f"전체 글 {len(posts)}개의 원문 바로가기 목차입니다."
+    )
+
+    item_list_ld = {
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        "name": f"{config['site_title']} 전체 원문 목차",
+        "numberOfItems": len(posts),
+        "itemListElement": [
+            {
+                "@type": "ListItem",
+                "position": idx,
+                "name": post.get("original_title") or post["title"],
+                "url": post["source_url"],
+            }
+            for idx, post in enumerate(posts, start=1)
+        ],
+    }
+    extra_head = (
+        '  <script type="application/ld+json">'
+        + json.dumps(item_list_ld, ensure_ascii=False)
+        + "</script>\n"
+    )
+
+    if not posts:
+        list_html = "<p>아직 등록된 글이 없습니다.</p>"
+    else:
+        rows = []
+        for post in posts:
+            orig_title = html.escape(post.get("original_title") or post["title"])
+            source_url = html.escape(post["source_url"])
+            pub_date = html.escape(post.get("published_at", ""))
+            category = html.escape(post.get("category", "블로그"))
+            summary_href = f"posts/{post['id']}.html"
+            rows.append(
+                f"""        <li class="dir-item">
+          <a class="dir-title" href="{source_url}" target="_blank" rel="noopener">{orig_title}</a>
+          <span class="dir-meta">
+            <span class="badge">{category}</span>
+            <time datetime="{pub_date}">{pub_date}</time>
+            <a href="{summary_href}">요약 보기</a>
+          </span>
+        </li>"""
+            )
+        list_html = '      <ul class="dir-list">\n' + "\n".join(rows) + "\n      </ul>"
+
+    body_html = f"""      <article class="card">
+        <h1>궁리노트 전체 원문 목차 ({len(posts)}개)</h1>
+        <p>아래 제목을 누르면 네이버 블로그 궁리노트 모바일 원문(<code>m.blog.naver.com/gungri_note</code>)으로 바로 이동합니다.</p>
+{list_html}
+      </article>
+      <p><a href="index.html">&larr; 요약 글 목록으로 돌아가기</a></p>"""
+
+    return render_page(
+        title=title,
+        description=description,
+        canonical_url=canonical,
+        css_href="style.css",
+        home_href="index.html",
+        directory_href="directory.html",
+        config=config,
+        body_html=body_html,
+        og_type="website",
+        extra_head=extra_head,
         google_verification=google_verification,
     )
 
@@ -518,7 +646,13 @@ def build_sitemap(posts: list[dict], site_url: str) -> str:
     <lastmod>{today}</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
-  </url>"""
+  </url>""",
+        f"""  <url>
+    <loc>{xml_escape(base + '/directory.html')}</loc>
+    <lastmod>{today}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>""",
     ]
     for post in posts:
         loc = f"{base}/posts/{post['id']}.html"
@@ -582,7 +716,8 @@ def build_llms_txt(posts: list[dict], site_url: str, config: dict) -> str:
         "",
         f"> {config['site_description']}",
         "",
-        f"- 원본 네이버 블로그: {config['naver_blog_url']}",
+        f"- 원본 네이버 블로그: {to_mobile_naver_url(config['naver_blog_url'])}",
+        f"- 전체 원문 목차: {base}/directory.html",
         f"- RSS 피드: {base}/rss.xml",
         f"- 사이트맵: {base}/sitemap.xml",
         "",
@@ -625,6 +760,9 @@ def main() -> int:
     (OUT_DIR / "style.css").write_text(STYLE_CSS, encoding="utf-8")
     (OUT_DIR / "index.html").write_text(
         render_index_page(posts, site_url, config, google_verification), encoding="utf-8"
+    )
+    (OUT_DIR / "directory.html").write_text(
+        render_directory_page(posts, site_url, config, google_verification), encoding="utf-8"
     )
 
     for post in posts:
