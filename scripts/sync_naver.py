@@ -330,7 +330,7 @@ def main() -> int:
     config = load_json(CONFIG_FILE, {})
     blog_id = os.environ.get("NAVER_BLOG_ID") or config.get("naver_blog_id", "gungri_note")
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
     max_new_posts = int(os.environ.get("MAX_NEW_POSTS", "5"))
 
     synced_data = load_json(SYNCED_FILE, {"synced": []})
