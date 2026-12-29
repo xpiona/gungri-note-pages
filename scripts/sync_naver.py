@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -215,7 +216,10 @@ def rewrite_with_gemini(
     source_url: str,
     category: str,
 ) -> dict:
-    """Use Gemini REST API to produce a fresh Google-SEO-friendly summary/rewrite."""
+    """Use Gemini REST API to produce a fresh Google-SEO-friendly summary/rewrite.
+
+    Retries transient HTTP errors (429/5xx) with backoff.
+    """
     endpoint = (
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     )
@@ -273,21 +277,45 @@ def rewrite_with_gemini(
         },
     }
     data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        endpoint,
-        data=data,
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": api_key,
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        err_detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Gemini API HTTP {exc.code}: {err_detail}") from exc
+    retryable_codes = {429, 500, 502, 503, 504}
+    backoffs = [5, 15, 30]
+    body = None
+    last_error: Exception | None = None
+
+    for attempt in range(len(backoffs) + 1):
+        req = urllib.request.Request(
+            endpoint,
+            data=data,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as exc:
+            err_detail = exc.read().decode("utf-8", errors="replace")
+            last_error = RuntimeError(f"Gemini API HTTP {exc.code} ({model}): {err_detail}")
+            if exc.code in retryable_codes and attempt < len(backoffs):
+                wait = backoffs[attempt]
+                print(f"  Transient HTTP {exc.code} on {model}; retrying in {wait}s...")
+                time.sleep(wait)
+                continue
+            raise last_error from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            last_error = RuntimeError(f"Gemini API network error ({model}): {exc}")
+            if attempt < len(backoffs):
+                wait = backoffs[attempt]
+                print(f"  Network error on {model}; retrying in {wait}s...")
+                time.sleep(wait)
+                continue
+            raise last_error from exc
+
+    if body is None:
+        raise last_error or RuntimeError(f"Gemini API failed ({model})")
 
     text = body["candidates"][0]["content"]["parts"][0]["text"].strip()
     # Strip optional markdown code fences if returned anyway.
@@ -326,11 +354,45 @@ def build_fallback_post(item: dict, source_text: str) -> dict:
     }
 
 
+def rewrite_with_fallback_models(
+    api_key: str,
+    models: list[str],
+    original_title: str,
+    original_text: str,
+    source_url: str,
+    category: str,
+) -> tuple[dict, str]:
+    """Try primary model then fallback models when Google reports 503/429/404."""
+    last_exc: Exception | None = None
+    for idx, model in enumerate(models):
+        try:
+            print(f"  Rewriting with Gemini ({model})...")
+            result = rewrite_with_gemini(
+                api_key=api_key,
+                model=model,
+                original_title=original_title,
+                original_text=original_text,
+                source_url=source_url,
+                category=category,
+            )
+            return result, f"gemini:{model}"
+        except Exception as exc:
+            last_exc = exc
+            print(f"  WARNING: {model} failed: {exc}")
+            if idx < len(models) - 1:
+                print(f"  Trying fallback model {models[idx + 1]}...")
+    raise last_exc or RuntimeError("All Gemini models failed.")
+
+
 def main() -> int:
     config = load_json(CONFIG_FILE, {})
     blog_id = os.environ.get("NAVER_BLOG_ID") or config.get("naver_blog_id", "gungri_note")
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+    primary_model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+    fallback_raw = os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-3.8-flash").strip()
+    models = [primary_model] + [
+        m.strip() for m in fallback_raw.split(",") if m.strip() and m.strip() != primary_model
+    ]
     max_new_posts = int(os.environ.get("MAX_NEW_POSTS", "5"))
 
     synced_data = load_json(SYNCED_FILE, {"synced": []})
@@ -373,16 +435,18 @@ def main() -> int:
         source_text = full_text if len(full_text) >= 120 else item["rss_description"]
 
         if api_key:
-            print(f"  Rewriting with Gemini ({model})...")
-            rewritten = rewrite_with_gemini(
-                api_key=api_key,
-                model=model,
-                original_title=item["title"],
-                original_text=source_text,
-                source_url=item["source_url"],
-                category=item["category"],
-            )
-            rewritten_by = f"gemini:{model}"
+            try:
+                rewritten, rewritten_by = rewrite_with_fallback_models(
+                    api_key=api_key,
+                    models=models,
+                    original_title=item["title"],
+                    original_text=source_text,
+                    source_url=item["source_url"],
+                    category=item["category"],
+                )
+            except Exception as exc:
+                print(f"  WARNING: Skipping [{post_id}] for now (will retry next run): {exc}")
+                continue
         else:
             print("  GEMINI_API_KEY not set; saving concise fallback summary.")
             rewritten = build_fallback_post(item, source_text)
